@@ -218,21 +218,34 @@
     };
   };
 
-  // Invoice numbers: SLS-YYYYMM-NNN, YYYYMM from the invoice date, NNN running within that month
+  // Invoice numbers: SLS-YYYYMM-NNN, YYYYMM from the invoice date, NNN = the client's Customer #.
+  // A second invoice for the same client in the same month gets -2, -3 … (SLS-202609-006-2).
+  // Clients without a Customer # fall back to a running number that skips every assigned Customer #.
   S.numberBase = (inv, st) => {
     const { y, m } = S.parseDate(inv.date || S.today());
     return (st.invoicePrefix || 'SLS') + '-' + y + String(m).padStart(2, '0') + '-';
   };
-  S.nextNumber = (invoices, inv, st) => {
+  S.customerNo = (c) => { const n = parseInt(c && c.customerNo, 10); return n > 0 ? n : null; };
+  S.nextNumber = (invoices, inv, st, clients) => {
     const base = S.numberBase(inv, st);
+    const taken = new Set((invoices || []).filter((i) => i.id !== inv.id && i.number).map((i) => i.number));
+    const client = (clients || []).find((c) => c.id === inv.clientId);
+    const cust = S.customerNo(client);
+    if (cust) {
+      const first = base + String(cust).padStart(3, '0');
+      if (!taken.has(first)) return first;
+      let k = 2;
+      while (taken.has(first + '-' + k)) k++;
+      return first + '-' + k;
+    }
+    const reserved = new Set((clients || []).map(S.customerNo).filter(Boolean));
     let max = 0;
-    (invoices || []).forEach((i) => {
-      if (i.id !== inv.id && i.number && i.number.indexOf(base) === 0) {
-        const n = parseInt(i.number.slice(base.length), 10);
-        if (n > max) max = n;
-      }
+    taken.forEach((num) => {
+      if (num.indexOf(base) === 0 && /^\d+$/.test(num.slice(base.length))) max = Math.max(max, parseInt(num.slice(base.length), 10));
     });
-    return base + String(max + 1).padStart(3, '0');
+    let n = max + 1;
+    while (reserved.has(n) || taken.has(base + String(n).padStart(3, '0'))) n++;
+    return base + String(n).padStart(3, '0');
   };
 
   S.isOverdue = (inv, st) => inv.status === 'Sent' && S.dueDate(inv, st) && S.today() > S.dueDate(inv, st);

@@ -58,7 +58,7 @@
       this.db.clients = this.db.clients.filter((c) => c.id !== id); await this._save();
     }
     async saveInvoice(inv) {
-      if (!inv.number) inv.number = S.nextNumber(this.db.invoices, inv, S.mergeSettings(this.db.settings));
+      if (!inv.number) inv.number = S.nextNumber(this.db.invoices, inv, S.mergeSettings(this.db.settings), this.db.clients);
       const dup = this.db.invoices.find((i) => i.id !== inv.id && i.number === inv.number);
       if (dup) throw new Error('Invoice number ' + inv.number + ' is already used.');
       inv.updatedAt = new Date().toISOString();

@@ -449,15 +449,16 @@
 
   // ---------------- clients ----------------
   function viewClients() {
-    const list = state.db.clients.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const list = state.db.clients.slice().sort((a, b) => (S.customerNo(a) || 1e6) - (S.customerNo(b) || 1e6) || a.name.localeCompare(b.name));
     main.innerHTML = `
       <div class="page-head">
         <div><div class="eyebrow">Clients</div><h1>Clients</h1></div>
         <button class="btn primary" data-action="new-client">+ Add client</button>
       </div>
       <div class="card">${list.length ? `<div class="table-wrap"><table class="table">
-        <thead><tr><th>Client</th><th>Billing</th><th>Type</th><th class="num">Monthly retainer (₹)</th><th>Email</th><th>Last invoice</th></tr></thead>
+        <thead><tr><th class="num">Cust #</th><th>Client</th><th>Billing</th><th>Type</th><th class="num">Monthly retainer (₹)</th><th>Email</th><th>Last invoice</th></tr></thead>
         <tbody>${list.map((c) => { const last = state.db.invoices.filter((i) => i.clientId === c.id).sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0]; return `<tr class="clickable${c.active === false ? ' dim' : ''}" data-href="#/client/${c.id}">
+          <td class="num">${S.customerNo(c) || '<span class="muted">—</span>'}</td>
           <td><a href="#/client/${c.id}">${esc(c.name)}</a>${c.active === false ? ' <span class="badge">inactive</span>' : ''}<div class="small muted">${esc(c.contactPerson || '')}</div></td>
           <td>${kindLabel(c.billing)}</td><td>${c.entity === 'individual' ? 'Individual' : 'Business entity'}</td>
           <td class="num">${c.billing === 'case' ? '—' : S.inr(c.retainerAmount)}</td>
@@ -525,7 +526,8 @@
             </div></div>
         </div>
         <div class="grid2">
-          <label class="field span2">Client / company name <span class="req">*</span><input class="input" name="name" required value="${esc(c.name || '')}" placeholder="e.g. TRISTAR IMMIGRATION"></label>
+          <label class="field">Customer # <span class="help">used in invoice numbers, e.g. 6 → SLS-202609-006</span><input class="input" name="customerNo" type="number" min="1" max="999" step="1" value="${c.customerNo != null ? esc(c.customerNo) : ''}" placeholder="${esc(nextCustomerNo())}"></label>
+          <label class="field">Client / company name <span class="req">*</span><input class="input" name="name" required value="${esc(c.name || '')}" placeholder="e.g. TRISTAR IMMIGRATION"></label>
           <label class="field">Contact person<input class="input" name="contactPerson" value="${esc(c.contactPerson || '')}" placeholder="e.g. Mr. Omkar Singh"></label>
           <label class="field">Phone<input class="input" name="phone" value="${esc(c.phone || '')}" placeholder="+91 99453 93191"></label>
           <label class="field">Invoice email (To) <span class="req">*</span><input class="input" name="email" required value="${esc(c.email || '')}" placeholder="accounts@client.com"></label>
@@ -552,6 +554,11 @@
       </form>`;
   }
 
+  function nextCustomerNo() {
+    const used = state.db.clients.map(S.customerNo).filter(Boolean);
+    return used.length ? Math.max.apply(null, used) + 1 : 1;
+  }
+
   function openClientForm(existing) {
     const c = existing ? clone(existing) : { billing: 'retainer', entity: 'business', active: true };
     openModal(existing ? 'Edit client' : 'Add client', clientForm(c), (body) => {
@@ -565,6 +572,7 @@
         const out = Object.assign(c, {
           id: c.id || S.uid('cl'),
           billing: fd.get('billing'), entity: fd.get('entity'),
+          customerNo: fd.get('customerNo') === '' ? null : Number(fd.get('customerNo')),
           name: fd.get('name').trim(), contactPerson: fd.get('contactPerson').trim(), phone: fd.get('phone').trim(),
           email: normEmails(fd.get('email')), cc: normEmails(fd.get('cc')), salutation: fd.get('salutation').trim(),
           gstin: fd.get('gstin').trim().toUpperCase(), address: fd.get('address').trim(),
@@ -577,6 +585,11 @@
         if (!validEmails(out.email) || !out.email) return toast('Enter a valid invoice email.', 'bad');
         if (out.cc && !validEmails(out.cc)) return toast('Check the CC emails.', 'bad');
         if (out.billing === 'retainer' && !(out.retainerAmount > 0)) return toast('Enter the monthly retainer amount.', 'bad');
+        if (out.customerNo != null) {
+          if (!Number.isInteger(out.customerNo) || out.customerNo < 1 || out.customerNo > 999) return toast('Customer # must be a whole number from 1 to 999.', 'bad');
+          const clash = state.db.clients.find((x) => x.id !== out.id && S.customerNo(x) === out.customerNo);
+          if (clash) return toast(`Customer # ${out.customerNo} is already given to ${clash.name}.`, 'bad');
+        }
         await busy(form.querySelector('button[type=submit]'), 'Saving…', async () => {
           await state.store.saveClient(out);
           closeModal();
@@ -655,7 +668,7 @@
             <div class="field"><span>Billing month</span><div class="row nowrap">${monthSelect('periodM', inv.periodM).replace('<select', `<select ${dis}`)}${yearSelect('periodY', inv.periodY).replace('<select', `<select ${dis}`)}</div></div>
             <label class="field">Invoice date<input class="input" type="date" name="date" value="${esc(inv.date)}" required ${dis}></label>
           </div>
-          <label class="field">Invoice number <span class="help">${inv.number ? 'change only if needed' : 'given automatically when saved'}</span><input class="input" name="number" value="${esc(inv.number || '')}" placeholder="${esc(S.nextNumber(state.db.invoices, inv, st))}" ${dis}></label>
+          <label class="field">Invoice number <span class="help">${inv.number ? 'change only if needed' : 'given automatically when saved'}</span><input class="input" name="number" value="${esc(inv.number || '')}" placeholder="${esc(S.nextNumber(state.db.invoices, inv, st, state.db.clients))}" ${dis}></label>
 
           <details class="billto" ${!inv.clientId ? '' : ''}>
             <summary>Billed to <span class="muted small">(from the client record; edit for this invoice only)</span></summary>
@@ -774,7 +787,7 @@
       $('#lines').innerHTML = linesHtml(inv, '');
     }
     if (t.name === 'gstMode') $('#gstCustomWrap').hidden = t.value !== 'custom';
-    if (t.name === 'date' && !invById(inv.id)) $('#invForm').elements.number.placeholder = S.nextNumber(state.db.invoices, inv, state.st);
+    if ((t.name === 'date' || t.name === 'clientId') && !invById(inv.id)) $('#invForm').elements.number.placeholder = S.nextNumber(state.db.invoices, inv, state.st, state.db.clients);
     $('#lineTotal').textContent = 'Total ₹' + S.inr(S.invoiceTotal(inv));
     updatePreview();
   }

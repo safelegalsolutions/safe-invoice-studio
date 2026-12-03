@@ -218,30 +218,34 @@
     };
   };
 
-  // Invoice numbers: SLS-YYYYMM-CODE, YYYYMM from the invoice date, CODE = the client's short name
-  // (its "Name in invoice number", or else the first word of the client name, e.g. AERIONE).
-  // A second invoice for the same client in the same month gets -2, -3 … (SLS-202612-ETHIKA-2).
+  // Invoice numbers: SLS-YYYYMM-NNN, YYYYMM from the invoice date, NNN = the client's Client No.
+  // A second invoice for the same client in the same month gets -2, -3 … (SLS-202609-006-2).
+  // Clients without a Client No fall back to a running number that skips every assigned Client No.
   S.numberBase = (inv, st) => {
     const { y, m } = S.parseDate(inv.date || S.today());
     return (st.invoicePrefix || 'SLS') + '-' + y + String(m).padStart(2, '0') + '-';
   };
-  S.cleanCode = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
-  S.clientCode = (c) => {
-    if (!c) return '';
-    const own = S.cleanCode(c.invoiceCode);
-    if (own) return own;
-    const words = String(c.name || '').split(/\s+/).map(S.cleanCode).filter(Boolean);
-    return words[0] || '';
-  };
+  S.customerNo = (c) => { const n = parseInt(c && c.customerNo, 10); return n > 0 ? n : null; };
   S.nextNumber = (invoices, inv, st, clients) => {
     const base = S.numberBase(inv, st);
     const taken = new Set((invoices || []).filter((i) => i.id !== inv.id && i.number).map((i) => i.number));
-    const code = S.clientCode((clients || []).find((c) => c.id === inv.clientId)) || 'CLIENT';
-    const first = base + code;
-    if (!taken.has(first)) return first;
-    let k = 2;
-    while (taken.has(first + '-' + k)) k++;
-    return first + '-' + k;
+    const client = (clients || []).find((c) => c.id === inv.clientId);
+    const cust = S.customerNo(client);
+    if (cust) {
+      const first = base + String(cust).padStart(3, '0');
+      if (!taken.has(first)) return first;
+      let k = 2;
+      while (taken.has(first + '-' + k)) k++;
+      return first + '-' + k;
+    }
+    const reserved = new Set((clients || []).map(S.customerNo).filter(Boolean));
+    let max = 0;
+    taken.forEach((num) => {
+      if (num.indexOf(base) === 0 && /^\d+$/.test(num.slice(base.length))) max = Math.max(max, parseInt(num.slice(base.length), 10));
+    });
+    let n = max + 1;
+    while (reserved.has(n) || taken.has(base + String(n).padStart(3, '0'))) n++;
+    return base + String(n).padStart(3, '0');
   };
 
   S.isOverdue = (inv, st) => inv.status === 'Sent' && S.dueDate(inv, st) && S.today() > S.dueDate(inv, st);

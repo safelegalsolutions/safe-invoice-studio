@@ -100,6 +100,11 @@ function handle_(req) {
       return withDb_(function (db) {
         var c = req.client || {};
         if (!c.id || !c.name) throw new Error('The client needs a name.');
+        var cn = custNo_(c);
+        if (cn) {
+          var clash = db.clients.filter(function (x) { return x.id !== c.id && custNo_(x) === cn; })[0];
+          if (clash) throw new Error('Customer # ' + cn + ' is already given to ' + clash.name + '.');
+        }
         c.updatedBy = user.email;
         upsert_(db.clients, c);
         // keep unsent drafts in step with the client's billing details
@@ -304,18 +309,36 @@ function savePdf_(inv, base64, fileName) {
 }
 
 // ---------------------------------------------------------------- invoice numbers
+// SLS-YYYYMM-NNN: YYYYMM from the invoice date, NNN = the client's Customer #.
+// A second invoice for the same client in the same month gets -2, -3 ... ; clients without a
+// Customer # get a running number that skips every assigned Customer #.
+function custNo_(c) { var n = parseInt(c && c.customerNo, 10); return n > 0 ? n : null; }
 function nextNumber_(db, inv) {
   var prefix = (db.settings && db.settings.invoicePrefix) || 'SLS';
   var d = String(inv.date || Utilities.formatDate(new Date(), DEFAULTS.TZ, 'yyyy-MM-dd'));
   var base = prefix + '-' + d.slice(0, 4) + d.slice(5, 7) + '-';
+  var taken = {};
+  db.invoices.forEach(function (i) { if (i.id !== inv.id && i.number) taken[i.number] = true; });
+  var pad = function (n) { return ('00' + n).slice(-3); };
+  var client = find_(db.clients, inv.clientId);
+  var cust = custNo_(client);
+  if (cust) {
+    var first = base + pad(cust);
+    if (!taken[first]) return first;
+    var k = 2;
+    while (taken[first + '-' + k]) k++;
+    return first + '-' + k;
+  }
+  var reserved = {};
+  db.clients.forEach(function (c) { var n = custNo_(c); if (n) reserved[n] = true; });
   var max = 0;
-  db.invoices.forEach(function (i) {
-    if (i.id !== inv.id && i.number && i.number.indexOf(base) === 0) {
-      var n = parseInt(i.number.slice(base.length), 10);
-      if (n > max) max = n;
-    }
+  Object.keys(taken).forEach(function (num) {
+    var rest = num.slice(base.length);
+    if (num.indexOf(base) === 0 && /^\d+$/.test(rest)) max = Math.max(max, parseInt(rest, 10));
   });
-  return base + ('00' + (max + 1)).slice(-3);
+  var n = max + 1;
+  while (reserved[n] || taken[base + pad(n)]) n++;
+  return base + pad(n);
 }
 
 function billTo_(c) {
